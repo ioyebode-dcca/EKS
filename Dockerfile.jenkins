@@ -30,6 +30,10 @@ RUN curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/sta
 # Install Helm
 RUN curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
 
+# Install Flux CLI (pinned so bootstrap does not change the component versions in underwater-manifests)
+ARG FLUX_VERSION=2.10.0
+RUN curl -s https://fluxcd.io/install.sh | FLUX_VERSION=${FLUX_VERSION} bash
+
 # Install Terraform
 RUN curl -Lo /tmp/terraform.zip https://releases.hashicorp.com/terraform/1.7.0/terraform_1.7.0_linux_amd64.zip && \
     unzip /tmp/terraform.zip -d /usr/local/bin/ && \

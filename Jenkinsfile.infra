@@ -64,6 +64,7 @@ pipeline {
                     terraform version
                     aws --version
                     kubectl version --client
+                    flux --version
                     aws sts get-caller-identity
                 '''
             }
@@ -245,6 +246,44 @@ pipeline {
             }
         }
 
+        // Installs Flux and points it at underwater-manifests, so the apps,
+        // ingress-nginx and monitoring deploy with no manual step. Bootstrap
+        // is safe to repeat, so this runs on every Apply.
+        stage('Bootstrap Flux') {
+            when { expression { params.ACTION == 'Apply' } }
+            steps {
+                withCredentials([string(credentialsId: 'github-token', variable: 'GITHUB_TOKEN')]) {
+                    sh '''
+                        set -e
+
+                        aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+
+                        echo "=== Flux pre-flight check ==="
+                        flux check --pre
+
+                        echo "=== Bootstrapping Flux from clusters/$ENVIRONMENT ==="
+                        flux bootstrap github --owner=ioyebode-dcca --repository=underwater-manifests --branch=main --path="clusters/$ENVIRONMENT" --personal --components-extra=image-reflector-controller,image-automation-controller
+
+                        echo "=== Giving image-reflector-controller its ECR role ==="
+                        FLUX_ROLE=$(aws iam list-roles --query "Roles[?contains(RoleName, 'flux')].Arn | [0]" --output text)
+                        if [ -z "$FLUX_ROLE" ] || [ "$FLUX_ROLE" = "None" ]; then
+                            echo "ERROR: no IAM role with flux in its name was found."
+                            exit 1
+                        fi
+                        echo "Role: $FLUX_ROLE"
+                        kubectl annotate serviceaccount image-reflector-controller -n flux-system "eks.amazonaws.com/role-arn=$FLUX_ROLE" --overwrite
+                        kubectl rollout restart deployment/image-reflector-controller -n flux-system
+                        kubectl rollout status deployment/image-reflector-controller -n flux-system --timeout=180s
+
+                        echo "=== Waiting for Flux to deploy everything in the repo ==="
+                        flux reconcile kustomization flux-system --with-source
+                        kubectl wait kustomizations.kustomize.toolkit.fluxcd.io --all -A --for=condition=Ready --timeout=600s
+                        flux get all -A
+                    '''
+                }
+            }
+        }
+
         stage('Cleanup Kubernetes Resources') {
             when { expression { params.ACTION == 'Destroy' } }
             steps {
@@ -265,6 +304,9 @@ pipeline {
                     aws eks update-kubeconfig \
                       --region ${AWS_REGION} \
                       --name ${CLUSTER_NAME}
+
+                    echo "=== Removing Flux so it cannot redeploy what is deleted below ==="
+                    flux uninstall --silent || true
 
                     echo "=== Removing ingress-nginx (deletes NLB) ==="
                     helm uninstall ingress-nginx -n ingress-nginx || true
