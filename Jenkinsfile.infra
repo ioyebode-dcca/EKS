@@ -41,7 +41,13 @@ pipeline {
     stages {
 
         stage('Clean Workspace') {
-            steps { cleanWs() }
+            steps {
+                script {
+                    // Shows as "#42 dev Apply" in the build history.
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.ENVIRONMENT} ${params.ACTION}"
+                }
+                cleanWs()
+            }
         }
 
         stage('Checkout SCM') {
@@ -148,6 +154,7 @@ pipeline {
                 script {
                     env.TF_VERSION_ARGS = readFile('tf-version-args.txt').trim()
                     env.TARGET_K8S = readFile('target-k8s.txt').trim()
+                    currentBuild.description = "Kubernetes ${env.TARGET_K8S ?: 'from terraform.tfvars'}"
                 }
             }
         }
